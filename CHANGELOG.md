@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+- **`find_held_ports`**: a fleet-wide list of console ports waiting for a review on the SLC (Quarantine or Error, or the states you pass), with the SLC, port, state, discovery event text and last-seen time. Read-only; pages the port index up to `max_ports`.
+- **`list_pam_keys`**: PAM integration keys at project or organization scope, with name, key prefix, revoked state and dates. Read-only and metadata only: the tool copies known fields and never returns a key value. There is no tool to generate, regenerate or revoke a key or to rotate a password.
+- `list_device_ports`: a `status` filter (one state or a list), and documentation of the port states and `connection.event`.
+
+### Changed
+- `list_organizations` (and `list_tenants`) read Percepxion's organization list (`GET /v1/tenant`), so every organization has its name, including ones with no devices. If that call fails the tool falls back to the session-derived list. The result has a new `source` field: `tenant_api` or `session`.
+
+### Fixed
+- `list_device_ports` with a Percepxion device ID searches the port index as `parent_device_id:<id>`, since a bare device ID as search text matches no port. Results are also filtered to that device. A value that isn't a device ID is still searched as text, so a managed-device name keeps working.
+
 ## 2.3.0 - 2026-11-27
 
 ### Added

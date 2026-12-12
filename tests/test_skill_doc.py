@@ -42,7 +42,7 @@ TOOL_NAME_RE = re.compile(
     r"^(get|list|send|create|delete|update|import|reboot|remove|unassign|request"
     r"|search|investigate|download|query|clone|firmware|login|reconfigure|apply"
     r"|export|save|restore|check|set|start|stop|restart|terminate|logout"
-    r"|configure|factory)_[a-z0-9_]+$"
+    r"|configure|factory|find)_[a-z0-9_]+$"
 )
 
 

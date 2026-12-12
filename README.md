@@ -124,7 +124,7 @@ Every tool is either a read tool or a write tool, and says so to the client with
 | `MCP_READ_ONLY` | `false` | `true` registers read tools only. Write tools aren't in the tool list, a call to one by name is refused with a "read-only" error, and `PERCEPXION_CLI_WRITE_ENABLED` and `PERCEPXION_CLI_YOLO` are forced off whatever their values. |
 | `MCP_WRITES_UNTIL` | unset | Whole epoch seconds, at most 7 days after start-up, honored only when `MCP_READ_ONLY` is `false`. Before that time every tool is available. At that time the server disables its write tools, sends `notifications/tools/list_changed` to connected clients, and forces the CLI write flags off; a write call after it is refused even from a client holding an older tool list. A time already past when the server starts means read-only from the start. The deadline is also kept on the monotonic clock and whichever clock reaches it first ends the window, so setting the system clock back doesn't extend it. A multi-step write tool (`update_device_config`, `clone_device_config`, `update_firmware_by_smart_group`) checks again before each platform write and stops, reporting the steps already done, if the window ended mid-call. |
 
-With neither variable set the server behaves exactly as before: all 38 tools, CLI policy from its own variables. An invalid value starts it read-only and logs why: `MCP_READ_ONLY` other than true or false, or a `MCP_WRITES_UNTIL` that isn't a whole number, is above 1e10 (milliseconds by mistake), or is more than 7 days after start-up. With writes off, a call to any name that isn't a read tool is refused. To open a write window of 8 hours:
+With neither variable set the server behaves exactly as before: all 40 tools, CLI policy from its own variables. An invalid value starts it read-only and logs why: `MCP_READ_ONLY` other than true or false, or a `MCP_WRITES_UNTIL` that isn't a whole number, is above 1e10 (milliseconds by mistake), or is more than 7 days after start-up. With writes off, a call to any name that isn't a read tool is refused. To open a write window of 8 hours:
 
 ```bash
 MCP_READ_ONLY=false MCP_WRITES_UNTIL=$(( $(date +%s) + 8*3600 )) python percepxion_mcp.py
@@ -311,7 +311,7 @@ Full reference in [`docs/tools.md`](docs/tools.md). Summary below.
 
 | Class | Count | Tools |
 |---|---|---|
-| Read (`readOnlyHint: true`) | 24 | `login_with_env`, `get_device_list`, `get_device_details`, `get_devices_by_organization`, `list_organizations`, `list_tenants`, `list_smart_groups`, `get_cli_command_output`, `get_job_results_by_device`, `get_device_firmware_status`, `get_device_config`, `get_device_syslogs`, `get_security_telemetry`, `investigate_audit_logs`, `investigate_user_audit_logs`, `list_firmware_content`, `list_templates`, `search_job_groups`, `get_job_group`, `query_device_access_log`, `download_device_access_log`, `list_device_ports`, `get_port_telemetry`, `firmware_compliance_report` |
+| Read (`readOnlyHint: true`) | 26 | `login_with_env`, `get_device_list`, `get_device_details`, `get_devices_by_organization`, `list_organizations`, `list_tenants`, `list_smart_groups`, `get_cli_command_output`, `get_job_results_by_device`, `get_device_firmware_status`, `get_device_config`, `get_device_syslogs`, `get_security_telemetry`, `investigate_audit_logs`, `investigate_user_audit_logs`, `list_firmware_content`, `list_templates`, `search_job_groups`, `get_job_group`, `query_device_access_log`, `download_device_access_log`, `list_device_ports`, `find_held_ports`, `get_port_telemetry`, `firmware_compliance_report`, `list_pam_keys` |
 | Write (`readOnlyHint: false`, `destructiveHint: true`) | 14 | `reconfigure_credentials`, `import_and_assign_devices`, `unassign_devices`, `remove_device_from_platform`, `create_smart_group`, `delete_smart_group`, `send_direct_cli_command`, `update_device_config`, `clone_device_config`, `reboot_device`, `request_device_syslog_upload`, `set_user_access`, `update_firmware_by_smart_group`, `delete_template` |
 
 `login_with_env` is a read tool: it opens a session with the configured credentials and changes nothing on the platform, so read-only mode can still sign in. `get_device_config` is a read tool although its endpoint is `/v1/telemetry/config/edit`: the call returns the editable config tree and saves nothing. `reconfigure_credentials` is a write tool because it changes which credentials every later call uses, and it runs on the stdio transport only.
@@ -329,7 +329,7 @@ Full reference in [`docs/tools.md`](docs/tools.md). Summary below.
 
 | Tool | Description |
 |---|---|
-| `list_organizations` | List organizations you have permission for. Use to discover `organization_id` values. |
+| `list_organizations` | List organizations you have permission for, with names, from Percepxion's organization list. Use to discover `organization_id` values. Falls back to the organizations in the login session if that call fails (`source: "session"`). |
 | `list_tenants` | Deprecated alias for `list_organizations`, kept for backward compatibility. |
 
 Most tools accept an `organization_id` parameter to scope the call. The older `tenant_id` name is still accepted everywhere as a deprecated alias (see [Environment variables](#environment-variables)).
@@ -384,7 +384,8 @@ Most tools accept an `organization_id` parameter to scope the call. The older `t
 | Tool | Description | Async? |
 |---|---|---|
 | `reboot_device` | Reboot a device via Percepxion. | Yes, use `get_job_group` |
-| `list_device_ports` | List serial and device ports on a device. Returns port names, numbers, and connection state. Does not include managed-device identity, use `get_security_telemetry` or `get_port_telemetry` for hostname, model, serial, and OS version. | No |
+| `list_device_ports` | List serial and device ports on a device. Returns port names, numbers, `connection.status` and, for SLC console ports with serial discovery, `connection.event`. Optional `status` filter (one state or a list). Does not include managed-device identity, use `get_security_telemetry` or `get_port_telemetry` for hostname, model, serial, and OS version. | No |
+| `find_held_ports` | Fleet-wide list of console ports in Quarantine or Error (or the states you pass), which wait for a review on the SLC: device, port, state, discovery event text, last seen. Optional `organization_id`, `max_ports` scan cap. | No |
 
 ### Firmware management
 

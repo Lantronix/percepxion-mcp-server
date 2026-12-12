@@ -4,7 +4,7 @@ Quick reference for all tools exposed by the Percepxion MCP server. Designed for
 
 ## Tool count summary
 
-- Total tools: 38 (37 active + 1 deprecated alias)
+- Total tools: 40 (39 active + 1 deprecated alias)
 - Source file: `src/percepxion_mcp/server.py`
 
 ## Quick usage rules
@@ -27,7 +27,7 @@ Class is the tool's MCP annotation: `read` tools carry `readOnlyHint: true`; `wr
 | Category | Tool | Class | Returns final data | Primary API endpoint(s) | Follow up |
 |---|---|---|---|---|---|
 | Authentication | `login_with_env` | read | Yes | `POST /v2/user/login` | None |
-| Organization | `list_organizations` | read | Yes | `session.permitted_organization_ids` (login-derived) + `POST /v3/device/search` (best-effort names) | None |
+| Organization | `list_organizations` | read | Yes | `GET /v1/tenant`; if that fails, `session.permitted_organization_ids` (login-derived) + `POST /v3/device/search` (best-effort names). The result's `source` says which | None |
 | Organization | `list_tenants` (deprecated alias for `list_organizations`) | read | Yes | same as `list_organizations` | None |
 | Inventory | `get_device_list` | read | Yes | `POST /v3/device/search` | None |
 | Inventory | `get_device_details` | read | Yes | `POST /v3/device/get` | None |
@@ -49,7 +49,9 @@ Class is the tool's MCP annotation: `read` tools carry `readOnlyHint: true`; `wr
 | Firmware | `update_firmware_by_smart_group` | write | No | `POST /v3/content/create` (multipart) | `search_job_groups` |
 | Firmware | `list_firmware_content` | read | Yes | `POST /v3/content/search` | None |
 | Device Operations | `reboot_device` | write | No | `POST /v1/job/jobgroup/create` | `search_job_groups` |
-| Device Ports | `list_device_ports` | read | Yes | `POST /v3/port/search` | None |
+| Device Ports | `list_device_ports` | read | Yes | `POST /v3/port/search` (`parent_device_id:<id>` for a device ID; optional client-side `status` filter) | None |
+| Device Ports | `find_held_ports` | read | Yes | `POST /v3/port/search`, paged across the fleet, filtered to Quarantine and Error | None |
+| Access | `list_pam_keys` | read | Yes | `POST /v2/project/pam/integration-key/search` or `POST /v2/tenant/pam/integration-key/search`; metadata only, never a key value | None |
 | Logs | `request_device_syslog_upload` | write | No | `POST /v1/job/jobgroup/create` | `search_job_groups` |
 | Logs | `get_device_syslogs` | read | Yes | `POST /v1/storage/file/content/query` | None |
 | Logs | `query_device_access_log` | read | Yes | `POST /v1/storage/file/devicelog/query-by-id` | None |
