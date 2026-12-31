@@ -50,7 +50,7 @@ Class is the tool's MCP annotation: `read` tools carry `readOnlyHint: true`; `wr
 | Firmware | `list_firmware_content` | read | Yes | `POST /v3/content/search` | None |
 | Device Operations | `reboot_device` | write | No | `POST /v1/job/jobgroup/create` | `search_job_groups` |
 | Device Ports | `list_device_ports` | read | Yes | `POST /v3/port/search` (`parent_device_id:<id>` for a device ID; optional client-side `status` filter) | None |
-| Device Ports | `find_held_ports` | read | Yes | `POST /v3/port/search`, paged across the fleet, filtered to Quarantine and Error | None |
+| Device Ports | `find_held_ports` | read | Yes | `POST /v3/port/search`, paged across the fleet, filtered to Quarantine and Error. Needs SLC9000 firmware 9.8.0.0 or later | None |
 | Access | `list_pam_keys` | read | Yes | `POST /v2/project/pam/integration-key/search` or `POST /v2/tenant/pam/integration-key/search`; metadata only, never a key value | None |
 | Logs | `request_device_syslog_upload` | write | No | `POST /v1/job/jobgroup/create` | `search_job_groups` |
 | Logs | `get_device_syslogs` | read | Yes | `POST /v1/storage/file/content/query` | None |

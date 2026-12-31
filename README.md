@@ -385,7 +385,7 @@ Most tools accept an `organization_id` parameter to scope the call. The older `t
 |---|---|---|
 | `reboot_device` | Reboot a device via Percepxion. | Yes, use `get_job_group` |
 | `list_device_ports` | List serial and device ports on a device. Returns port names, numbers, `connection.status` and, for SLC console ports with serial discovery, `connection.event`. Optional `status` filter (one state or a list). Does not include managed-device identity, use `get_security_telemetry` or `get_port_telemetry` for hostname, model, serial, and OS version. | No |
-| `find_held_ports` | Fleet-wide list of console ports in Quarantine or Error (or the states you pass), which wait for a review on the SLC: device, port, state, discovery event text, last seen. Optional `organization_id`, `max_ports` scan cap. | No |
+| `find_held_ports` | Fleet-wide list of console ports in Quarantine or Error (or the states you pass), which wait for a review on the SLC: device, port, state, discovery event text, last seen. Optional `organization_id`, `max_ports` scan cap. Needs SLC9000 firmware 9.8.0.0 or later. Percepxion can show Identified for a port the SLC holds in Quarantine, so check the SLC itself before you rely on an empty list. | No |
 
 ### Firmware management
 

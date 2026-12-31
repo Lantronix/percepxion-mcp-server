@@ -29,7 +29,7 @@ This skill operates on two distinct device types. Confusing them causes wrong to
 | Question | Correct tool | Notes |
 |----------|-------------|-------|
 | What ports does this OOB device have? | `list_device_ports` | Port names, numbers, `connection.status` and, on SLC console ports with serial discovery, `connection.event`. `status=` filters by state. Does NOT return managed-device hostname, model, serial, or IP. |
-| Which ports are held for review? | `find_held_ports` | Fleet-wide: every console port in Quarantine (the device on it changed) or Error (discovery failed). These wait for someone to review the port on the SLC; Percepxion can't clear them. |
+| Which ports are held for review? | `find_held_ports` | Fleet-wide: every console port in Quarantine (the device on it changed) or Error (discovery failed). Needs SLC9000 firmware 9.8.0.0 or later. Percepxion can't clear them: use `review_port_discovery` in slc-mcp-server. Percepxion can show Identified for a port the SLC holds in Quarantine, so confirm an empty result with `get_slc_ports(held_only=true)` on the SLC. |
 | What managed devices are attached? | `get_security_telemetry` | Source of truth for managed-device inventory. Per-port records: hostname, model, serial, IP, OS version, uptime. |
 | What is on a specific port? | `get_port_telemetry` | Single-port filtered view. Cheaper than `get_security_telemetry` for one port. |
 | What port is a named managed device on? | `list_device_ports` with the device name as `device_id` | The `device_id` parameter doubles as a search string against the port index. Returns `parent_device_id` and `port_number`. |

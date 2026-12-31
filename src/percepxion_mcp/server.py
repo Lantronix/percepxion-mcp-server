@@ -1576,6 +1576,12 @@ def find_held_ports(
     Each entry names the SLC (parent_device_id, parent_device_name), the port, its
     state, the latest discovery event text and when Percepxion last heard from it.
 
+    Needs SLC9000 firmware 9.8.0.0 or later, the first release with serial discovery
+    states. Percepxion can show Identified for a port the SLC holds in Quarantine, so
+    an empty list is not proof that no port is held. To be sure about one SLC, read
+    its ports on the device (get_slc_ports with held_only in slc-mcp-server). Percepxion
+    can't clear a held port; review_port_discovery in slc-mcp-server can.
+
     Read-only. Use it for a daily check of held ports, or before a change window.
 
     Args:
