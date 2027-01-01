@@ -484,11 +484,20 @@ def list_tenants(
     return _list_organizations_impl(search_query, limit, offset, sort, order)
 
 
+def _not_in_project(resp: dict[str, Any]) -> bool:
+    """True when an organization assign failed because the device isn't in the project."""
+    return not resp.get("ok") and "not assigned to project" in str(resp.get("details") or "").lower()
+
+
 @write_tool
 def import_and_assign_devices(devices: list[dict[str, Any]], organization_id: str | None = None, tenant_id: str | None = None) -> dict[str, Any]:
     """
     Assign devices to a Percepxion organization/project.
     Each device item must include: device_id, device_name, serial_num.
+
+    A device that isn't in the project yet joins the project first, then the
+    organization; that needs a project admin. Such a result has
+    added_to_project=true.
     """
     if not devices:
         return _err("devices list cannot be empty.")
@@ -516,6 +525,14 @@ def import_and_assign_devices(devices: list[dict[str, Any]], organization_id: st
 
         logger.info("Device assign requested, device_id=%s device_name=%s", device["device_id"], device["device_name"])
         resp = _api_post("/v3/device/assign", json_body=payload)
+        if t and _not_in_project(resp):
+            # Percepxion assigns to an organization only from the project.
+            project_payload = {k: v for k, v in payload.items() if k != "tenant_id"}
+            project_resp = _api_post("/v3/device/assign", json_body=project_payload)
+            if project_resp.get("ok"):
+                resp = {**_api_post("/v3/device/assign", json_body=payload), "added_to_project": True}
+            else:
+                resp = project_resp
         results.append({"device_id": device["device_id"], **resp})
 
     return _ok({"results": results})
@@ -1082,7 +1099,12 @@ def get_security_telemetry(device_id: str, selected: bool = True, organization_i
 
     Args:
         device_id: Percepxion device ID (from get_device_list).
-        selected: When True (default), returns only selected/active records.
+        selected: True (default) returns the telemetry items turned on for the device. False
+            returns only the items that are not turned on; their values can be out of date,
+            so don't use them as the current state. A newly registered device has nothing
+            turned on: an empty result then means telemetry is off, not that no port is in
+            use. Turn it on in Percepxion, on the device's Telemetry tab. list_device_ports
+            shows each port's state either way.
         organization_id: Scope to a specific organization. Accepts either a UUID or an exact (case-insensitive) organization name.
         tenant_id: Deprecated alias for organization_id, kept for backward compatibility.
     """
@@ -1658,9 +1680,12 @@ def get_port_telemetry(
     """
     Retrieve telemetry for a single serial port, including the attached managed device.
 
-    Returns structured data for one port: connection status, managed-device hostname,
-    model, serial number, IP address, OS version, uptime, CPU/memory/flash usage, and
-    associated scripts. Much cheaper than get_security_telemetry when only one port is
+    Returns data.port for one port: name, status, byte and error counters, and the managed
+    device's md_type, md_hostname, md_model, md_sn (serial number), md_ipv4_mgmt, md_version,
+    md_uptime and CPU, memory and flash use. data.script is the port's last script run.
+    The managed device's configurations and tech report are left out and named in
+    data.omitted, because they can hold password hashes and keys.
+    Needs telemetry turned on for the device in Percepxion. Much cheaper than get_security_telemetry when only one port is
     needed, filters the full payload server-side and returns a clean object.
 
     Args:
@@ -1672,27 +1697,41 @@ def get_port_telemetry(
     payload: dict[str, Any] = {"device_id": device_id, "selected": True}
     if (t := _resolve_organization(_effective_org_id(organization_id, tenant_id), required=True)):
         payload["tenant_id"] = t
-    raw = _api_post("/v1/telemetry/stat/view", json_body=payload)
+    resp = _api_post("/v1/telemetry/stat/view", json_body=payload)
+    if not resp.get("ok"):
+        return resp
+    data = resp.get("data")
+    groups = (data.get("status_record") if isinstance(data, dict) else None) or []
+    if not groups:
+        return _err(
+            "No telemetry is turned on for this device in Percepxion, so there are no port "
+            "details. Turn it on in Percepxion, on the device's Telemetry tab. "
+            "list_device_ports shows the port's state without it."
+        )
 
-    dp_prefix = f"telemetry/port:{port_number}/status_record/dp_info"
-    scripts_prefix = f"telemetry/port:{port_number}/scripts"
+    def values(group: str) -> dict[str, Any] | None:
+        name = f"telemetry/port:{port_number}/status_record/{group}"
+        for record in groups:
+            if record.get("name") == name:
+                return {
+                    str(item.get("name", "")).rsplit("/", 1)[-1]: item.get("value")
+                    for item in record.get("items") or []
+                }
+        return None
 
-    managed_device: dict[str, Any] = {}
-    scripts: list[Any] = []
-
-    for group in raw.get("status_record", []):
-        path = group.get("path", "")
-        items = group.get("items", [])
-        if path == dp_prefix:
-            managed_device = {item["record_name"]: item.get("value") for item in items}
-        elif path == scripts_prefix:
-            scripts = items
-
-    return {
+    port = values("dp_info")
+    if port is None:
+        return _err(f"Percepxion has no telemetry for port {port_number} of this device.")
+    # Device configurations hold password hashes and keys, so they never go to the client.
+    omitted = sorted(k for k in port if k.endswith("_config") or k == "md_tech_report")
+    for key in omitted:
+        del port[key]
+    return _ok({
         "port_number": port_number,
-        "managed_device": managed_device,
-        "scripts": scripts,
-    }
+        "port": port,
+        "omitted": omitted,
+        "script": values("scripts") or {},
+    })
 
 
 _PAM_KEY_FIELDS = (
@@ -1726,7 +1765,8 @@ def list_pam_keys(
 
     Args:
         scope: "project" for project keys (needs a project admin), or "organization"
-            for an organization's keys.
+            for an organization's keys (needs admin rights). An account without them
+            gets ACCESS_DENIED.
         organization_id: Organization for scope="organization". Required for a project
             admin; organization accounts are scoped automatically. UUID or exact name.
         tenant_id: Deprecated alias for organization_id.

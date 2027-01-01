@@ -350,7 +350,7 @@ Most tools accept an `organization_id` parameter to scope the call. The older `t
 
 | Tool | Description |
 |---|---|
-| `import_and_assign_devices` | Assign devices to an organization. |
+| `import_and_assign_devices` | Assign devices to an organization. A device new to the project joins the project first, which needs a project admin. |
 | `unassign_devices` | Remove one or more devices from an organization. |
 | `remove_device_from_platform` | Remove a single device (convenience wrapper). |
 

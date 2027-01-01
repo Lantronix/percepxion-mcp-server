@@ -198,3 +198,96 @@ def test_list_pam_keys_rejects_unknown_scope():
         result = server.list_pam_keys(scope="global")
     assert result["ok"] is False
     post.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# import_and_assign_devices
+# ---------------------------------------------------------------------------
+
+_ORG = "a1aa0869-f4d6-4579-b662-cea9fcc65bfe"
+_NEW_DEVICE = {"device_id": DEVICE, "device_name": "SLC-A", "serial_num": "0080A3000001"}
+_NOT_IN_PROJECT = {
+    "ok": False,
+    "error": "API error for /v3/device/assign",
+    "status_code": 400,
+    "details": {"status": 400, "code": "ERROR", "message": ["Device is not assigned to project"]},
+}
+
+
+def _assign(answers):
+    with patch.object(server, "_resolve_organization", return_value=_ORG), \
+            patch.object(server, "_api_post", side_effect=answers) as post:
+        result = server.import_and_assign_devices([_NEW_DEVICE], organization_id=_ORG)
+    return result["data"]["results"][0], [c.kwargs["json_body"] for c in post.call_args_list]
+
+
+def test_assign_adds_a_new_device_to_the_project_first():
+    done = {"ok": True, "data": {"code": "SUCCESS"}}
+    result, bodies = _assign([_NOT_IN_PROJECT, done, done])
+    assert result["ok"] is True
+    assert result["added_to_project"] is True
+    assert [b.get("tenant_id") for b in bodies] == [_ORG, None, _ORG]
+
+
+def test_assign_reports_a_refused_project_step():
+    denied = {"ok": False, "error": "API error", "status_code": 403, "details": {"code": "ACCESS_DENIED"}}
+    result, bodies = _assign([_NOT_IN_PROJECT, denied])
+    assert result["ok"] is False
+    assert result["status_code"] == 403
+    assert "added_to_project" not in result
+    assert len(bodies) == 2
+
+
+def test_assign_makes_one_call_for_a_device_already_in_the_project():
+    result, bodies = _assign([{"ok": True, "data": {"code": "SUCCESS"}}])
+    assert result["ok"] is True
+    assert "added_to_project" not in result
+    assert len(bodies) == 1
+
+
+def test_assign_does_not_retry_other_errors():
+    other = {"ok": False, "error": "API error", "status_code": 400, "details": {"message": ["Invalid serial"]}}
+    result, bodies = _assign([other])
+    assert result["ok"] is False
+    assert len(bodies) == 1
+
+
+# ---------------------------------------------------------------------------
+# get_port_telemetry
+# ---------------------------------------------------------------------------
+
+def _port_telemetry(answer, port=3):
+    with patch.object(server, "_resolve_organization", return_value=_ORG), \
+            patch.object(server, "_api_post", return_value=answer):
+        return server.get_port_telemetry(DEVICE, port, organization_id=_ORG)
+
+
+_P3 = "telemetry/port:3/status_record/"
+_TELEMETRY = {"ok": True, "data": {"status_record": [
+    {"name": "telemetry/cm/status_record/status", "items": [{"name": "x/uptime", "value": "1"}]},
+    {"name": _P3 + "dp_info", "items": [
+        {"name": _P3 + "dp_info/status", "value": "Managed"},
+        {"name": _P3 + "dp_info/md_run_config", "value": "enable secret 5 HASH"},
+        {"name": _P3 + "dp_info/md_start_config", "value": "enable secret 5 HASH"},
+        {"name": _P3 + "dp_info/md_tech_report", "value": "report"},
+        {"name": _P3 + "dp_info/md_hostname", "value": "edge-01"}]},
+    {"name": _P3 + "scripts", "items": [{"name": _P3 + "scripts/name", "value": None}]},
+]}}
+
+
+def test_get_port_telemetry_returns_the_port():
+    data = _port_telemetry(_TELEMETRY)["data"]
+    assert data == {
+        "port_number": 3, "port": {"status": "Managed", "md_hostname": "edge-01"}, "script": {"name": None},
+        "omitted": ["md_run_config", "md_start_config", "md_tech_report"]}
+    assert "HASH" not in str(data)
+
+
+def test_get_port_telemetry_reports_a_missing_port_and_telemetry_that_is_off():
+    assert "port 9" in _port_telemetry(_TELEMETRY, port=9)["error"]
+    assert "turned on" in _port_telemetry({"ok": True, "data": {"device_id": DEVICE}})["error"]
+
+
+def test_get_port_telemetry_passes_an_api_error_on():
+    denied = {"ok": False, "error": "API error", "status_code": 400}
+    assert _port_telemetry(denied) == denied
