@@ -409,7 +409,7 @@ Most tools accept an `organization_id` parameter to scope the call. The older `t
 
 | Tool | Description |
 |---|---|
-| `get_security_telemetry` | Retrieve full device and per-port telemetry. Source of truth for managed-device inventory: returns per-port `dp_info` records with hostname, model, serial, IP, OS version, uptime, and CPU/memory/flash usage for every attached device. Also includes console manager info, firmware state, network probes, and audit records. |
+| `get_security_telemetry` | Retrieve full device and per-port telemetry. Source of truth for managed-device inventory: returns per-port `dp_info` records with hostname, model, serial, IP, OS version, uptime, and CPU/memory/flash usage for every attached device. Also includes console manager info, firmware state, network probes, and audit records. Leaves out the managed devices' configurations and tech reports, which can hold password hashes, and names them in `omitted`. |
 | `get_port_telemetry` | Retrieve telemetry for a single port. Returns a structured managed-device object for that port only, faster and cheaper than `get_security_telemetry` when only one port is needed. |
 | `investigate_audit_logs` | Search platform audit records by user, time range, or keyword. |
 | `investigate_user_audit_logs` | Search user records with last recorded audit action per user. |

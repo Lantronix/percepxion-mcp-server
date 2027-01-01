@@ -181,7 +181,7 @@ All commands target the SLC itself via `send_direct_cli_command` + the async pat
 
 ## Workflow 5: Security Audit and Access Investigation
 
-- `get_security_telemetry(device_id)`: telemetry for one OOB device (not fleet-wide).
+- `get_security_telemetry(device_id)`: telemetry for one OOB device (not fleet-wide). The managed devices' configurations and tech reports are left out and named in `data.omitted`; they can hold password hashes.
 - `investigate_audit_logs`: no `device_id` parameter; filter by device with `search_string`, by users with `usernames` (list). Dates are `from_date`/`to_date` (`YYYY-MM-DD`); omitted dates mean all history.
 - `investigate_user_audit_logs(user_filter=...)`: user records with last-action summaries; no date parameters.
 - `set_user_access(usernames, enabled)`: suspend (`enabled=false`) or resume (`enabled=true`) user access in bulk. This is the remediation step after an investigation flags a compromised or departing account: investigate, confirm with the operator, then suspend. Idempotent (users already in the target state are left alone), reports unknown usernames instead of failing, and is suspend/resume only, never create or delete. High blast radius: treat it like a CLI or firmware action and never call it without explicit operator confirmation.

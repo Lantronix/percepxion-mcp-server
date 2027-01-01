@@ -10,6 +10,9 @@
 ### Changed
 - `list_organizations` (and `list_tenants`) read Percepxion's organization list (`GET /v1/tenant`), so every organization has its name, including ones with no devices. If that call fails the tool falls back to the session-derived list. The result has a new `source` field: `tenant_api` or `session`.
 
+### Security
+- `get_security_telemetry` no longer returns the running and startup configurations and the tech reports of managed devices, which can hold password hashes and keys. `data.omitted` names what was left out, as in `get_port_telemetry`.
+
 ### Fixed
 - `get_port_telemetry` returned an empty port for every device, because it read the answer at the wrong level, and hid API errors. It now returns the port's values under `data.port`, by item name, without the managed device's configurations and tech report, which can hold password hashes. It says so when telemetry is turned off for the device, which is the default for a newly registered one.
 - `import_and_assign_devices` adds a device that isn't in the project yet. Percepxion refused it with "Device is not assigned to project"; the tool now assigns it to the project first, then to the organization, and marks the result `added_to_project`.
