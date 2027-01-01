@@ -25,7 +25,7 @@ from percepxion_mcp.tool_access import AccessPolicy, policy_from_env
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-# The 38 tools of the 2.2.0 release. With no MCP_READ_ONLY the list must not change.
+# Every registered tool. With no MCP_READ_ONLY the list must not change.
 EXPECTED_TOOLS = {
     "login_with_env", "reconfigure_credentials", "get_device_list", "get_device_details",
     "get_devices_by_organization", "list_organizations", "list_tenants",
@@ -38,7 +38,7 @@ EXPECTED_TOOLS = {
     "update_firmware_by_smart_group", "list_firmware_content", "list_templates",
     "delete_template", "search_job_groups", "get_job_group", "query_device_access_log",
     "download_device_access_log", "list_device_ports", "get_port_telemetry",
-    "firmware_compliance_report",
+    "firmware_compliance_report", "find_held_ports", "list_pam_keys",
 }
 
 # Pinned so a change of class is a deliberate, reviewed edit.
@@ -120,7 +120,7 @@ def test_write_classification_is_pinned():
 
 def test_default_tool_list_is_unchanged():
     names = [t.name for t in run(server.mcp.list_tools())]
-    assert len(names) == 38
+    assert len(names) == 40
     assert set(names) == EXPECTED_TOOLS
 
 

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Added
+- **`find_held_ports`**: a fleet-wide list of console ports waiting for a review on the SLC (Quarantine or Error, or the states you pass), with the SLC, port, state, discovery event text and last-seen time. Read-only; pages the port index up to `max_ports`. Needs SLC9000 firmware 9.8.0.0 or later.
+- **`list_pam_keys`**: PAM integration keys at project or organization scope, with name, key prefix, revoked state and dates. Read-only and metadata only: the tool copies known fields and never returns a key value. There is no tool to generate, regenerate or revoke a key or to rotate a password.
+- `list_device_ports`: a `status` filter (one state or a list), and documentation of the port states and `connection.event`.
+
+### Changed
+- `list_organizations` (and `list_tenants`) read Percepxion's organization list (`GET /v1/tenant`), so every organization has its name, including ones with no devices. If that call fails the tool falls back to the session-derived list. The result has a new `source` field: `tenant_api` or `session`.
+
+### Fixed
+- `get_port_telemetry` returned an empty port for every device, because it read the answer at the wrong level, and hid API errors. It now returns the port's values under `data.port`, by item name, without the managed device's configurations and tech report, which can hold password hashes. It says so when telemetry is turned off for the device, which is the default for a newly registered one.
+- `import_and_assign_devices` adds a device that isn't in the project yet. Percepxion refused it with "Device is not assigned to project"; the tool now assigns it to the project first, then to the organization, and marks the result `added_to_project`.
+- `list_device_ports` with a Percepxion device ID searches the port index as `parent_device_id:<id>`, since a bare device ID as search text matches no port. Results are also filtered to that device. A value that isn't a device ID is still searched as text, so a managed-device name keeps working.
+
 ## 2.3.0 - 2026-11-27
 
 ### Added

@@ -7,7 +7,7 @@ license: MIT
 
 # Percepxion Fleet Operations
 
-This skill covers the **percepxion-mcp-server**, which manages Lantronix out-of-band infrastructure fleet-wide through the Percepxion SaaS platform (38 tools). For direct, synchronous access to a single SLC console server over its own REST API, use the companion **slc-mcp-server** and its `slc-device-ops` skill (https://github.com/Lantronix/slc-mcp-server). The capability split table near the end shows which server to route each job to.
+This skill covers the **percepxion-mcp-server**, which manages Lantronix out-of-band infrastructure fleet-wide through the Percepxion SaaS platform (40 tools). For direct, synchronous access to a single SLC console server over its own REST API, use the companion **slc-mcp-server** and its `slc-device-ops` skill (https://github.com/Lantronix/slc-mcp-server). The capability split table near the end shows which server to route each job to.
 
 Full per-tool parameter reference: `docs/tools.md` in this repository. This skill covers usage patterns, disambiguation, and safety; read `docs/tools.md` when you need exact parameters for a tool not shown here.
 
@@ -28,7 +28,8 @@ This skill operates on two distinct device types. Confusing them causes wrong to
 
 | Question | Correct tool | Notes |
 |----------|-------------|-------|
-| What ports does this OOB device have? | `list_device_ports` | Port names, numbers, connection state. Does NOT return managed-device hostname, model, serial, or IP. |
+| What ports does this OOB device have? | `list_device_ports` | Port names, numbers, `connection.status` and, on SLC console ports with serial discovery, `connection.event`. `status=` filters by state. Does NOT return managed-device hostname, model, serial, or IP. |
+| Which ports are held for review? | `find_held_ports` | Fleet-wide: every console port in Quarantine (the device on it changed) or Error (discovery failed). Needs SLC9000 firmware 9.8.0.0 or later. Percepxion can't clear them: use `review_port_discovery` in slc-mcp-server. Percepxion can show Identified for a port the SLC holds in Quarantine, so confirm an empty result with `get_slc_ports(held_only=true)` on the SLC. |
 | What managed devices are attached? | `get_security_telemetry` | Source of truth for managed-device inventory. Per-port records: hostname, model, serial, IP, OS version, uptime. |
 | What is on a specific port? | `get_port_telemetry` | Single-port filtered view. Cheaper than `get_security_telemetry` for one port. |
 | What port is a named managed device on? | `list_device_ports` with the device name as `device_id` | The `device_id` parameter doubles as a search string against the port index. Returns `parent_device_id` and `port_number`. |
@@ -185,6 +186,7 @@ All commands target the SLC itself via `send_direct_cli_command` + the async pat
 - `investigate_user_audit_logs(user_filter=...)`: user records with last-action summaries; no date parameters.
 - `set_user_access(usernames, enabled)`: suspend (`enabled=false`) or resume (`enabled=true`) user access in bulk. This is the remediation step after an investigation flags a compromised or departing account: investigate, confirm with the operator, then suspend. Idempotent (users already in the target state are left alone), reports unknown usernames instead of failing, and is suspend/resume only, never create or delete. High blast radius: treat it like a CLI or firmware action and never call it without explicit operator confirmation.
 - `download_device_access_log(device_id)` for forensic export / SIEM ingestion; `query_device_access_log(device_id, query=...)` for targeted event search.
+- `list_pam_keys(scope="project" | "organization")`: which PAM integration keys exist, with name, key prefix, revoked state and dates. Metadata only. This server can't generate, regenerate or revoke keys or rotate passwords; send the operator to the Percepxion web UI for those.
 
 ## Workflow 6: Configuration Management (OOB devices, not managed devices)
 

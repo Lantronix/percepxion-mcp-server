@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import sys
 import time
 import uuid
@@ -13,6 +14,7 @@ from .config import (
 )
 from .client import (
     session,
+    _api_get,
     _api_post,
     _api_put,
     _ok,
@@ -305,6 +307,61 @@ def get_devices_by_organization(
     return _api_post("/v3/device/search", json_body=payload)
 
 
+def _tenant_api_organizations() -> list[dict[str, Any]] | None:
+    """Organizations from GET /v1/tenant, or None when the call fails.
+
+    The route lists every organization the session can see, with names: one for a
+    tenant-scoped account, all of the project's for a project admin. Live responses
+    are {"count": n, "tenants": [{"id", "name", ...}]}; a bare list with tenant_id
+    keys is accepted too.
+    """
+    resp = _api_get("/v1/tenant")
+    if not resp.get("ok"):
+        logger.info("GET /v1/tenant unavailable (%s); using the session-derived list", resp.get("status_code"))
+        return None
+    data = resp.get("data")
+    items = data.get("tenants") if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        return None
+    orgs = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        org_id = item.get("id") or item.get("tenant_id")
+        if not org_id:
+            continue
+        orgs.append({
+            "organization_id": org_id,
+            "name": item.get("name"),
+            "description": item.get("description") or None,
+        })
+    return orgs
+
+
+def _page_organizations(
+    organizations: list[dict[str, Any]],
+    search_query: str,
+    limit: int,
+    offset: int,
+    sort: str,
+    order: str,
+) -> tuple[list[dict[str, Any]], int]:
+    if search_query and search_query != "*":
+        needle = search_query.strip().lower()
+        organizations = [
+            o for o in organizations if o["name"] and needle in o["name"].lower()
+        ]
+    reverse = order == "desc"
+    if sort == "name":
+        organizations.sort(key=lambda o: (o["name"] or "").lower(), reverse=reverse)
+    else:
+        organizations.sort(key=lambda o: o["organization_id"], reverse=reverse)
+    total = len(organizations)
+    offset = max(0, offset)
+    limit = min(max(1, limit), 1000)
+    return organizations[offset: offset + limit], total
+
+
 def _list_organizations_impl(
     search_query: str = "*",
     limit: int = 100,
@@ -315,7 +372,11 @@ def _list_organizations_impl(
     """
     List organizations the authenticated user has permission for.
 
-    NOTE: Percepxion has no working organization/tenant listing endpoint.
+    Reads GET /v1/tenant, which returns every organization the session can see
+    with its name. If that call fails, falls back to the session-derived list
+    described below, and says so in the result's source field.
+
+    Fallback: the previous approach, kept for platforms where /v1/tenant fails.
     /v1/tenant/search is defined in the API spec but not implemented
     server-side (it returns a 400 VALIDATION_FAILED in production); the
     previous implementation of this tool called that dead endpoint and
@@ -337,6 +398,11 @@ def _list_organizations_impl(
     """
     if not session.is_authenticated():
         return _err("Not authenticated. Run login_with_env first.")
+
+    from_api = _tenant_api_organizations()
+    if from_api is not None:
+        page, total = _page_organizations(from_api, search_query, limit, offset, sort, order)
+        return _ok({"organizations": page, "total": total, "source": "tenant_api"})
 
     permitted = session.permitted_organization_ids
     trust_harvested = session.trust_harvested_organizations
@@ -366,25 +432,8 @@ def _list_organizations_impl(
         {"organization_id": org_id, "name": candidates.get(org_id)}
         for org_id in org_ids
     ]
-
-    if search_query and search_query != "*":
-        needle = search_query.strip().lower()
-        organizations = [
-            o for o in organizations if o["name"] and needle in o["name"].lower()
-        ]
-
-    reverse = order == "desc"
-    if sort == "name":
-        organizations.sort(key=lambda o: (o["name"] or "").lower(), reverse=reverse)
-    else:
-        organizations.sort(key=lambda o: o["organization_id"], reverse=reverse)
-
-    total = len(organizations)
-    offset = max(0, offset)
-    limit = min(max(1, limit), 1000)
-    page = organizations[offset: offset + limit]
-
-    return _ok({"organizations": page, "total": total})
+    page, total = _page_organizations(organizations, search_query, limit, offset, sort, order)
+    return _ok({"organizations": page, "total": total, "source": "session"})
 
 
 @read_tool
@@ -399,9 +448,10 @@ def list_organizations(
     List organizations the authenticated user has permission for.
 
     Use this to discover organization_id values before calling tools that require one.
-    IDs come from your login session's RBAC permissions (authoritative). Display names
-    are best-effort: only resolvable for organizations with at least one visible device,
-    an organization with zero visible devices will appear with name=None.
+    The list comes from Percepxion's organization list (GET /v1/tenant), with names,
+    and the result's source field reads "tenant_api". If that call fails, the tool falls
+    back to the organizations in your login session (source "session"), where names are
+    best-effort: an organization with no visible devices appears with name=None.
 
     Args:
         search_query: Case-insensitive substring filter on organization name. Use '*' for all.
@@ -434,11 +484,20 @@ def list_tenants(
     return _list_organizations_impl(search_query, limit, offset, sort, order)
 
 
+def _not_in_project(resp: dict[str, Any]) -> bool:
+    """True when an organization assign failed because the device isn't in the project."""
+    return not resp.get("ok") and "not assigned to project" in str(resp.get("details") or "").lower()
+
+
 @write_tool
 def import_and_assign_devices(devices: list[dict[str, Any]], organization_id: str | None = None, tenant_id: str | None = None) -> dict[str, Any]:
     """
     Assign devices to a Percepxion organization/project.
     Each device item must include: device_id, device_name, serial_num.
+
+    A device that isn't in the project yet joins the project first, then the
+    organization; that needs a project admin. Such a result has
+    added_to_project=true.
     """
     if not devices:
         return _err("devices list cannot be empty.")
@@ -466,6 +525,14 @@ def import_and_assign_devices(devices: list[dict[str, Any]], organization_id: st
 
         logger.info("Device assign requested, device_id=%s device_name=%s", device["device_id"], device["device_name"])
         resp = _api_post("/v3/device/assign", json_body=payload)
+        if t and _not_in_project(resp):
+            # Percepxion assigns to an organization only from the project.
+            project_payload = {k: v for k, v in payload.items() if k != "tenant_id"}
+            project_resp = _api_post("/v3/device/assign", json_body=project_payload)
+            if project_resp.get("ok"):
+                resp = {**_api_post("/v3/device/assign", json_body=payload), "added_to_project": True}
+            else:
+                resp = project_resp
         results.append({"device_id": device["device_id"], **resp})
 
     return _ok({"results": results})
@@ -1032,7 +1099,12 @@ def get_security_telemetry(device_id: str, selected: bool = True, organization_i
 
     Args:
         device_id: Percepxion device ID (from get_device_list).
-        selected: When True (default), returns only selected/active records.
+        selected: True (default) returns the telemetry items turned on for the device. False
+            returns only the items that are not turned on; their values can be out of date,
+            so don't use them as the current state. A newly registered device has nothing
+            turned on: an empty result then means telemetry is off, not that no port is in
+            use. Turn it on in Percepxion, on the device's Telemetry tab. list_device_ports
+            shows each port's state either way.
         organization_id: Scope to a specific organization. Accepts either a UUID or an exact (case-insensitive) organization name.
         tenant_id: Deprecated alias for organization_id, kept for backward compatibility.
     """
@@ -1406,6 +1478,39 @@ def download_device_access_log(device_id: str, log_level: str = "info") -> dict[
     return _api_post("/v1/storage/file/devicelog/download", json_body=payload)
 
 
+# Port states Percepxion reports for SLC console ports. With serial discovery on, a
+# port carries its discovery state; with it off, Connected or Disconnected.
+PORT_STATES = (
+    "Unknown", "Identifying", "Partially Identified", "Identified", "Unidentified",
+    "Authenticating", "Managed", "Quarantine", "Error", "Connected", "Disconnected",
+)
+# States that hold a port until someone reviews it on the device.
+HELD_PORT_STATES = ("Quarantine", "Error")
+
+_PX_DEVICE_ID = re.compile(r"^[0-9A-Z]{32}$")
+
+
+def _port_status(port: dict[str, Any]) -> str:
+    conn = port.get("connection")
+    if isinstance(conn, dict) and conn.get("status"):
+        return str(conn["status"])
+    return str(port.get("status") or "")
+
+
+def _port_event(port: dict[str, Any]) -> str:
+    conn = port.get("connection")
+    if isinstance(conn, dict) and conn.get("event"):
+        return str(conn["event"])
+    return str(port.get("event") or "")
+
+
+def _status_set(status: str | list[str] | None) -> set[str] | None:
+    if status is None:
+        return None
+    values = [status] if isinstance(status, str) else list(status)
+    return {v.strip().lower() for v in values if v and v.strip()} or None
+
+
 @read_tool
 def list_device_ports(
     device_id: str,
@@ -1413,25 +1518,38 @@ def list_device_ports(
     offset: int = 0,
     organization_id: str | None = None,
     tenant_id: str | None = None,
+    status: str | list[str] | None = None,
 ) -> dict[str, Any]:
     """
     List serial/device ports on a Percepxion-managed device.
 
-    Returns port names, numbers, and connection state. Use the port data to
-    identify targets for serial session access. NOTE: returns port connection
-    state only and does not include managed-device attachment details (hostname,
-    model, serial, IP, OS version, etc.). Use get_security_telemetry for full
-    port and managed-device inventory, or get_port_telemetry for a single port.
+    Returns port names, numbers, connection.status and, for SLC console ports with
+    serial discovery, connection.event (the latest discovery event text). States:
+    Unknown, Identifying, Partially Identified, Identified, Unidentified,
+    Authenticating, Managed, Quarantine, Error with discovery on; Connected or
+    Disconnected with it off. Quarantine and Error ports wait for a review on the
+    device; find_held_ports lists them across the fleet.
+
+    NOTE: does not include managed-device attachment details (hostname, model,
+    serial, IP, OS version, etc.). Use get_security_telemetry for full port and
+    managed-device inventory, or get_port_telemetry for a single port.
 
     Args:
-        device_id: Percepxion device ID (from get_device_list).
+        device_id: Percepxion device ID (from get_device_list) to list that device's
+            ports, or a managed device name to search the port index for it.
         limit: Number of results (1-1000).
         offset: Pagination offset.
         organization_id: Scope to a specific organization. Accepts either a UUID or an exact (case-insensitive) organization name.
         tenant_id: Deprecated alias for organization_id, kept for backward compatibility.
+        status: Keep only ports in this state or list of states (case-insensitive),
+            for example "Quarantine" or ["Quarantine", "Error"]. Applied to the
+            returned page.
     """
+    is_device = bool(_PX_DEVICE_ID.match(device_id or ""))
     payload: dict[str, Any] = {
-        "search_string": device_id,
+        # A device ID matches nothing as plain search text; the port index needs
+        # the parent_device_id: field prefix for it.
+        "search_string": f"parent_device_id:{device_id}" if is_device else device_id,
         "offset": max(0, offset),
         "limit": min(max(1, limit), 1000),
         "order": "asc",
@@ -1439,7 +1557,117 @@ def list_device_ports(
     }
     if (t := _resolve_organization(_effective_org_id(organization_id, tenant_id))):
         payload["tenant_id"] = t
-    return _api_post("/v3/port/search", json_body=payload)
+    resp = _api_post("/v3/port/search", json_body=payload)
+    wanted = _status_set(status)
+    if not resp.get("ok") or not isinstance(resp.get("data"), dict):
+        return resp
+    data = resp["data"]
+    ports = data.get("result")
+    if not isinstance(ports, list):
+        return resp
+    kept = ports
+    if is_device:
+        # Guard against a search that ignores the device filter.
+        kept = [p for p in kept if not isinstance(p, dict) or p.get("parent_device_id") in (None, device_id)]
+    if wanted:
+        kept = [p for p in kept if isinstance(p, dict) and _port_status(p).lower() in wanted]
+    if kept is not ports:
+        data = dict(data)
+        data["result"] = kept
+        data["returned"] = len(kept)
+        if wanted:
+            data["status_filter"] = sorted(wanted)
+        resp = dict(resp)
+        resp["data"] = data
+    return resp
+
+
+@read_tool
+def find_held_ports(
+    organization_id: str | None = None,
+    tenant_id: str | None = None,
+    states: list[str] | None = None,
+    max_ports: int = 5000,
+) -> dict[str, Any]:
+    """
+    Find console ports waiting for a review, across every device you can see.
+
+    Pages the fleet's port index and returns the ports in Quarantine or Error (or the
+    states you pass): an SLC holds a port in Quarantine when the device on it changed,
+    and in Error when discovery failed, until someone reviews the port on the SLC.
+    Each entry names the SLC (parent_device_id, parent_device_name), the port, its
+    state, the latest discovery event text and when Percepxion last heard from it.
+
+    Needs SLC9000 firmware 9.8.0.0 or later, the first release with serial discovery
+    states. Percepxion can show Identified for a port the SLC holds in Quarantine, so
+    an empty list is not proof that no port is held. To be sure about one SLC, read
+    its ports on the device (get_slc_ports with held_only in slc-mcp-server). Percepxion
+    can't clear a held port; review_port_discovery in slc-mcp-server can.
+
+    Read-only. Use it for a daily check of held ports, or before a change window.
+
+    Args:
+        organization_id: Scope to one organization. Accepts a UUID or an exact
+            (case-insensitive) organization name. Omit to scan everything you can see.
+        tenant_id: Deprecated alias for organization_id.
+        states: Port states to report. Defaults to ["Quarantine", "Error"].
+        max_ports: Stop after scanning this many ports (100-50000). The result says
+            when the scan stopped early.
+    """
+    wanted = _status_set(states) or {s.lower() for s in HELD_PORT_STATES}
+    cap = min(max(100, int(max_ports)), 50000)
+    page_size = 500
+    base: dict[str, Any] = {"search_string": "*", "order": "asc", "sort": "name"}
+    if (t := _resolve_organization(_effective_org_id(organization_id, tenant_id))):
+        base["tenant_id"] = t
+
+    held: list[dict[str, Any]] = []
+    scanned = 0
+    total: int | None = None
+    offset = 0
+    while scanned < cap:
+        resp = _api_post(
+            "/v3/port/search",
+            json_body={**base, "offset": offset, "limit": min(page_size, cap - scanned)},
+        )
+        if not resp.get("ok"):
+            return resp
+        data = resp.get("data") if isinstance(resp.get("data"), dict) else {}
+        ports = data.get("result") if isinstance(data.get("result"), list) else []
+        if isinstance(data.get("total"), (int, float)):
+            total = int(data["total"])
+        for port in ports:
+            if not isinstance(port, dict):
+                continue
+            state = _port_status(port)
+            if state.lower() not in wanted:
+                continue
+            parent = port.get("parent_device") if isinstance(port.get("parent_device"), dict) else {}
+            info = port.get("status_info") if isinstance(port.get("status_info"), dict) else {}
+            held.append({
+                "parent_device_id": port.get("parent_device_id") or parent.get("device_id"),
+                "parent_device_name": port.get("parent_device_name") or parent.get("device_name"),
+                "port_number": port.get("port_number"),
+                "port_name": port.get("name"),
+                "state": state,
+                "event": _port_event(port) or None,
+                "last_seen_time": info.get("last_seen_time"),
+            })
+        scanned += len(ports)
+        offset += len(ports)
+        if not ports or (total is not None and offset >= total):
+            break
+
+    truncated = total is not None and scanned < total
+    held.sort(key=lambda h: (str(h["parent_device_name"] or h["parent_device_id"] or ""), h["port_number"] or 0))
+    return _ok({
+        "held_ports": held,
+        "count": len(held),
+        "states": sorted(wanted),
+        "ports_scanned": scanned,
+        "ports_total": total,
+        "truncated": truncated,
+    })
 
 
 @read_tool
@@ -1452,9 +1680,12 @@ def get_port_telemetry(
     """
     Retrieve telemetry for a single serial port, including the attached managed device.
 
-    Returns structured data for one port: connection status, managed-device hostname,
-    model, serial number, IP address, OS version, uptime, CPU/memory/flash usage, and
-    associated scripts. Much cheaper than get_security_telemetry when only one port is
+    Returns data.port for one port: name, status, byte and error counters, and the managed
+    device's md_type, md_hostname, md_model, md_sn (serial number), md_ipv4_mgmt, md_version,
+    md_uptime and CPU, memory and flash use. data.script is the port's last script run.
+    The managed device's configurations and tech report are left out and named in
+    data.omitted, because they can hold password hashes and keys.
+    Needs telemetry turned on for the device in Percepxion. Much cheaper than get_security_telemetry when only one port is
     needed, filters the full payload server-side and returns a clean object.
 
     Args:
@@ -1466,27 +1697,113 @@ def get_port_telemetry(
     payload: dict[str, Any] = {"device_id": device_id, "selected": True}
     if (t := _resolve_organization(_effective_org_id(organization_id, tenant_id), required=True)):
         payload["tenant_id"] = t
-    raw = _api_post("/v1/telemetry/stat/view", json_body=payload)
+    resp = _api_post("/v1/telemetry/stat/view", json_body=payload)
+    if not resp.get("ok"):
+        return resp
+    data = resp.get("data")
+    groups = (data.get("status_record") if isinstance(data, dict) else None) or []
+    if not groups:
+        return _err(
+            "No telemetry is turned on for this device in Percepxion, so there are no port "
+            "details. Turn it on in Percepxion, on the device's Telemetry tab. "
+            "list_device_ports shows the port's state without it."
+        )
 
-    dp_prefix = f"telemetry/port:{port_number}/status_record/dp_info"
-    scripts_prefix = f"telemetry/port:{port_number}/scripts"
+    def values(group: str) -> dict[str, Any] | None:
+        name = f"telemetry/port:{port_number}/status_record/{group}"
+        for record in groups:
+            if record.get("name") == name:
+                return {
+                    str(item.get("name", "")).rsplit("/", 1)[-1]: item.get("value")
+                    for item in record.get("items") or []
+                }
+        return None
 
-    managed_device: dict[str, Any] = {}
-    scripts: list[Any] = []
-
-    for group in raw.get("status_record", []):
-        path = group.get("path", "")
-        items = group.get("items", [])
-        if path == dp_prefix:
-            managed_device = {item["record_name"]: item.get("value") for item in items}
-        elif path == scripts_prefix:
-            scripts = items
-
-    return {
+    port = values("dp_info")
+    if port is None:
+        return _err(f"Percepxion has no telemetry for port {port_number} of this device.")
+    # Device configurations hold password hashes and keys, so they never go to the client.
+    omitted = sorted(k for k in port if k.endswith("_config") or k == "md_tech_report")
+    for key in omitted:
+        del port[key]
+    return _ok({
         "port_number": port_number,
-        "managed_device": managed_device,
-        "scripts": scripts,
+        "port": port,
+        "omitted": omitted,
+        "script": values("scripts") or {},
+    })
+
+
+_PAM_KEY_FIELDS = (
+    "id", "name", "key_prefix", "key_type", "scope_type", "scope_id",
+    "revoked", "created_by", "created_at", "updated_at", "revoked_at",
+)
+
+
+@read_tool
+def list_pam_keys(
+    scope: str = "project",
+    organization_id: str | None = None,
+    tenant_id: str | None = None,
+    search_query: str = "",
+    include_revoked: bool = True,
+    limit: int = 100,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """
+    List PAM integration keys (the keys a privileged access manager uses to rotate
+    Percepxion user passwords).
+
+    Returns each key's id, name, key_prefix (its first characters, never the key),
+    scope, revoked state and timestamps. Use it to audit which keys exist and when
+    they were created, regenerated or revoked.
+
+    This server has no tool to generate, regenerate or revoke a key or rotate a
+    password: a new key is shown once and would land in the conversation, and a key
+    can change the password of any account in its scope. Do those in the Percepxion
+    web UI.
+
+    Args:
+        scope: "project" for project keys (needs a project admin), or "organization"
+            for an organization's keys (needs admin rights). An account without them
+            gets ACCESS_DENIED.
+        organization_id: Organization for scope="organization". Required for a project
+            admin; organization accounts are scoped automatically. UUID or exact name.
+        tenant_id: Deprecated alias for organization_id.
+        search_query: Case-insensitive match on the key name. Empty for all.
+        include_revoked: Keep revoked keys in the list (default True).
+        limit: Number of results (1-1000).
+        offset: Pagination offset.
+    """
+    scope_norm = (scope or "").strip().lower()
+    if scope_norm not in ("project", "organization", "tenant"):
+        return _err('scope must be "project" or "organization".')
+    payload: dict[str, Any] = {
+        "search_string": search_query or "",
+        "offset": max(0, offset),
+        "limit": min(max(1, limit), 1000),
+        "sort": "name",
+        "order": "asc",
     }
+    if scope_norm == "project":
+        path = "/v2/project/pam/integration-key/search"
+    else:
+        path = "/v2/tenant/pam/integration-key/search"
+        if (t := _resolve_organization(_effective_org_id(organization_id, tenant_id))):
+            payload["tenant_id"] = t
+    resp = _api_post(path, json_body=payload)
+    if not resp.get("ok") or not isinstance(resp.get("data"), dict):
+        return resp
+    data = resp["data"]
+    keys = data.get("result") if isinstance(data.get("result"), list) else []
+    # Copy only known metadata fields, so a key value can never pass through.
+    cleaned = [
+        {f: k.get(f) for f in _PAM_KEY_FIELDS if f in k}
+        for k in keys if isinstance(k, dict)
+    ]
+    if not include_revoked:
+        cleaned = [k for k in cleaned if not k.get("revoked")]
+    return _ok({"keys": cleaned, "total": data.get("total"), "returned": len(cleaned)})
 
 
 @read_tool

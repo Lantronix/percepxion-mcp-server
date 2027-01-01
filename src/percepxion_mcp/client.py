@@ -339,6 +339,41 @@ def _api_post(
     return _ok(payload, response.status_code)
 
 
+def _api_get(
+    path: str,
+    *,
+    params: dict[str, Any] | None = None,
+    require_auth: bool = True,
+) -> dict[str, Any]:
+    """GET sibling of _api_post for read endpoints that use GET (e.g. /v1/tenant)."""
+    if require_auth:
+        login_err = _require_login()
+        if login_err:
+            return login_err
+
+    headers = session.headers()
+    try:
+        response = requests.get(
+            _url(path),
+            headers=headers,
+            params=params,
+            timeout=REQUEST_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        logger.error("Request failed for %s: %s", path, exc)
+        return _err(f"Request failed for {path}: {exc}")
+
+    payload = _extract_json(response)
+    if response.status_code == 401:
+        logger.warning("Token expired for %s, session cleared", path)
+        session.clear()
+        return _err("Unauthorized or token expired. Run login_with_env again.", 401, payload)
+    if response.status_code >= 400:
+        logger.error("API error %s for %s", response.status_code, path)
+        return _err(f"API error for {path}", response.status_code, payload)
+    return _ok(payload, response.status_code)
+
+
 def _api_put(
     path: str,
     *,

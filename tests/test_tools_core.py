@@ -3,6 +3,7 @@ import pytest
 from unittest.mock import patch
 from percepxion_mcp import client as cm
 from percepxion_mcp import cli_policy
+from percepxion_mcp import server as server_mod
 from percepxion_mcp.server import (
     send_direct_cli_command,
     update_firmware_by_smart_group,
@@ -292,10 +293,12 @@ def test_default_organization_id_env_fallback_used_when_neither_supplied(authed_
 
 # --- list_organizations / list_tenants ---
 #
-# Rewritten: /v1/tenant/search does not exist server-side (400s in production).
-# IDs now come from session.permitted_organization_ids (login-derived RBAC);
-# names are best-effort, resolved by scanning visible devices via
-# /v3/device/search.
+# These cover the session-derived fallback, used when GET /v1/tenant fails:
+# IDs from session.permitted_organization_ids (login-derived RBAC), names
+# best-effort from /v3/device/search. The /v1/tenant path is covered in
+# test_port_states_orgs_pam.py.
+
+_TENANT_API_DOWN = {"ok": False, "error": "API error for /v1/tenant", "status_code": 404}
 
 def test_list_organizations_uses_permitted_ids_and_device_derived_names(authed_session, httpserver):
     """list_organizations is primary; list_tenants is a deprecated alias with identical behavior."""
@@ -305,9 +308,11 @@ def test_list_organizations_uses_permitted_ids_and_device_derived_names(authed_s
         {"search_results": [{"device_id": "d1", "tenant": [{"id": org_id, "name": "Acme"}]}]},
         status=200,
     )
-    with patch.object(cm, "API_BASE_URL", httpserver.url_for("/api")):
+    with patch.object(cm, "API_BASE_URL", httpserver.url_for("/api")), \
+            patch.object(server_mod, "_api_get", return_value=_TENANT_API_DOWN):
         org_result = list_organizations()
-    with patch.object(cm, "API_BASE_URL", httpserver.url_for("/api")):
+    with patch.object(cm, "API_BASE_URL", httpserver.url_for("/api")), \
+            patch.object(server_mod, "_api_get", return_value=_TENANT_API_DOWN):
         tenant_result = list_tenants()
     assert org_result["ok"] is True
     assert tenant_result["ok"] is True
@@ -322,7 +327,8 @@ def test_list_organizations_shows_permitted_org_with_no_visible_devices(authed_s
     httpserver.expect_request("/api/v3/device/search", method="POST").respond_with_json(
         {"search_results": []}, status=200
     )
-    with patch.object(cm, "API_BASE_URL", httpserver.url_for("/api")):
+    with patch.object(cm, "API_BASE_URL", httpserver.url_for("/api")), \
+            patch.object(server_mod, "_api_get", return_value=_TENANT_API_DOWN):
         result = list_organizations()
     assert result["ok"] is True
     assert result["data"]["organizations"] == [{"organization_id": permitted_id, "name": None}]
@@ -330,7 +336,8 @@ def test_list_organizations_shows_permitted_org_with_no_visible_devices(authed_s
 
 def test_list_organizations_empty_permitted_set_returns_warning(authed_session):
     authed_session.permitted_organization_ids = set()
-    result = list_organizations()
+    with patch.object(server_mod, "_api_get", return_value=_TENANT_API_DOWN):
+        result = list_organizations()
     assert result["ok"] is True
     assert result["data"]["organizations"] == []
     assert "warning" in result["data"]
