@@ -1083,6 +1083,31 @@ def get_device_syslogs(device_id: str, limit: int = 10) -> dict[str, Any]:
     return _api_post("/v1/storage/file/content/query", json_body=payload)
 
 
+def _is_device_config(name: Any) -> bool:
+    """True for a telemetry item that holds a managed device's configuration or tech report.
+    Those hold password hashes and keys, so they never go to the client."""
+    item = str(name or "").rsplit("/", 1)[-1].lower()
+    return item.endswith("_config") or item == "md_tech_report"
+
+
+def _without_device_configs(records: Any, omitted: set[str]) -> Any:
+    """Telemetry records without managed-device configurations, at any depth. Adds the item
+    names left out to omitted."""
+    if not isinstance(records, list):
+        return records
+    kept = []
+    for record in records:
+        if isinstance(record, dict):
+            name = record.get("name")
+            if _is_device_config(name):
+                omitted.add(str(name).rsplit("/", 1)[-1])
+                continue
+            if "items" in record:
+                record = {**record, "items": _without_device_configs(record["items"], omitted)}
+        kept.append(record)
+    return kept
+
+
 @read_tool
 def get_security_telemetry(device_id: str, selected: bool = True, organization_id: str | None = None, tenant_id: str | None = None) -> dict[str, Any]:
     """
@@ -1096,6 +1121,8 @@ def get_security_telemetry(device_id: str, selected: bool = True, organization_i
     records. Use this tool to answer "what managed devices are attached," "what is on
     port N," or any port-level inventory question. For a single port use
     get_port_telemetry instead to avoid fetching the full payload.
+    The managed devices' configurations and tech reports are left out and named in
+    data.omitted, because they can hold password hashes and keys.
 
     Args:
         device_id: Percepxion device ID (from get_device_list).
@@ -1111,7 +1138,13 @@ def get_security_telemetry(device_id: str, selected: bool = True, organization_i
     payload: dict[str, Any] = {"device_id": device_id, "selected": selected}
     if (t := _resolve_organization(_effective_org_id(organization_id, tenant_id), required=True)):
         payload["tenant_id"] = t
-    return _api_post("/v1/telemetry/stat/view", json_body=payload)
+    resp = _api_post("/v1/telemetry/stat/view", json_body=payload)
+    data = resp.get("data")
+    if not resp.get("ok") or not isinstance(data, dict):
+        return resp
+    omitted: set[str] = set()
+    records = _without_device_configs(data.get("status_record"), omitted)
+    return {**resp, "data": {**data, "status_record": records, "omitted": sorted(omitted)}}
 
 
 @read_tool
@@ -1722,8 +1755,7 @@ def get_port_telemetry(
     port = values("dp_info")
     if port is None:
         return _err(f"Percepxion has no telemetry for port {port_number} of this device.")
-    # Device configurations hold password hashes and keys, so they never go to the client.
-    omitted = sorted(k for k in port if k.endswith("_config") or k == "md_tech_report")
+    omitted = sorted(k for k in port if _is_device_config(k))
     for key in omitted:
         del port[key]
     return _ok({

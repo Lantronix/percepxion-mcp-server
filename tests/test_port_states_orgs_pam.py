@@ -4,7 +4,7 @@ from unittest.mock import patch
 from percepxion_mcp import client as cm
 from percepxion_mcp import server
 
-DEVICE = "00204A2MEB0SNZRJ4ATJVKF4RG1G8NCU"
+DEVICE = "00204AEXAMPLE0000000000000000001"
 
 
 def _port(n, status, parent=DEVICE, event=None, name="SLC-A"):
@@ -291,3 +291,40 @@ def test_get_port_telemetry_reports_a_missing_port_and_telemetry_that_is_off():
 def test_get_port_telemetry_passes_an_api_error_on():
     denied = {"ok": False, "error": "API error", "status_code": 400}
     assert _port_telemetry(denied) == denied
+
+
+# ---------------------------------------------------------------------------
+# get_security_telemetry
+# ---------------------------------------------------------------------------
+
+def _security_telemetry(answer, **kwargs):
+    with patch.object(server, "_resolve_organization", return_value=_ORG), \
+            patch.object(server, "_api_post", return_value=answer):
+        return server.get_security_telemetry(DEVICE, organization_id=_ORG, **kwargs)
+
+
+def test_get_security_telemetry_leaves_out_device_configurations():
+    result = _security_telemetry(_TELEMETRY)
+    assert "HASH" not in str(result)
+    assert result["data"]["omitted"] == ["md_run_config", "md_start_config", "md_tech_report"]
+    groups = {g["name"]: [i["name"] for i in g["items"]] for g in result["data"]["status_record"]}
+    assert groups[_P3 + "dp_info"] == [_P3 + "dp_info/status", _P3 + "dp_info/md_hostname"]
+    assert len(groups) == 3
+    # The answer it was given isn't changed.
+    assert "HASH" in str(_TELEMETRY)
+
+
+def test_get_security_telemetry_looks_inside_nested_items():
+    nested = {"ok": True, "data": {"status_record": [{"name": _P3 + "dp_info", "items": [
+        {"name": _P3 + "dp_info/group", "items": [
+            {"name": _P3 + "dp_info/md_run_config", "value": "enable secret 5 HASH"}, {"name": "a", "value": "1"}]}]}]}}
+    result = _security_telemetry(nested, selected=False)
+    assert "HASH" not in str(result)
+    assert result["data"]["status_record"][0]["items"][0]["items"] == [{"name": "a", "value": "1"}]
+
+
+def test_get_security_telemetry_with_telemetry_off_and_api_errors():
+    off = _security_telemetry({"ok": True, "data": {"device_id": DEVICE, "status_record": None}})
+    assert off["data"] == {"device_id": DEVICE, "status_record": None, "omitted": []}
+    denied = {"ok": False, "error": "API error", "status_code": 400}
+    assert _security_telemetry(denied) == denied
