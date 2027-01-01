@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.4.0] - 2027-01-01
+
 ### Added
 - **`find_held_ports`**: a fleet-wide list of console ports waiting for a review on the SLC (Quarantine or Error, or the states you pass), with the SLC, port, state, discovery event text and last-seen time. Read-only; pages the port index up to `max_ports`. Needs SLC9000 firmware 9.8.0.0 or later.
 - **`list_pam_keys`**: PAM integration keys at project or organization scope, with name, key prefix, revoked state and dates. Read-only and metadata only: the tool copies known fields and never returns a key value. There is no tool to generate, regenerate or revoke a key or to rotate a password.
@@ -183,3 +185,6 @@
 ## [0.1.0] - 2026-03-04
 
 - Initial repo packaging of the Percepxion FastMCP server PoC
+
+[Unreleased]: https://github.com/Lantronix/percepxion-mcp-server/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/Lantronix/percepxion-mcp-server/compare/v2.3.0...v2.4.0
